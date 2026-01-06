@@ -11,7 +11,7 @@ struct bFrame {
 }; // 缓冲区帧结构体
 
 extern bFrame buf[DEFBUFSIZE]; // 缓冲区帧数组
-
+enum AlgorithmType { LRU, CLOCK, LRU2, LIRS, ARC };
 // Buffer Control Block (BCB) 结构体
 struct BCB {
     BCB();
@@ -21,6 +21,7 @@ struct BCB {
     int count;
     int dirty;
     BCB* next;
+    int ref_bit;
 }; /*对每个缓冲帧维护描述信息：
 page_id（该帧当前存放的页号）、page_id 代表磁盘上的逻辑页编号：唯一标识
 frame_id、frame_id 代表缓冲区里的物理帧编号：缓冲区是内存中有限的帧数组，frame_id 表示某个帧在 buf[] 数组中的索引（0～1023）
@@ -64,7 +65,7 @@ private:
 
 class BMgr {
 public:
-    BMgr(DSMgr* dsmgr);
+    BMgr(DSMgr* dsmgr, AlgorithmType algorithmType);
     // 接口函数
     int FixPage(int page_id, int prot);
     std::pair<int, int> FixNewPage();
@@ -82,25 +83,19 @@ public:
     int AllocFreeFrame();
     long long GetTotalRequests();
     long long GetHitCount();
-    void ResetStats();
 private:
     DSMgr* dsMgr;
+    int clockHand;
     long long totalRequests;
     long long hitCount;
-    // 哈希表
+    AlgorithmType algorithmType;
     BCB* page2bcbTable[DEFBUFSIZE]; // page_id -> BCB，使用链表（BCB 的 next 指针）解决哈希冲突。
     int frame2pageTable[DEFBUFSIZE]; // frame_id -> page_id 快速知道该帧目前装载的页号
     BCB* frame2bcbTable[DEFBUFSIZE]; // frame_id -> BCB 指针，快速通过帧号找到对应的 BCB
-    // LRU链表
-    // int lruHead;
-    // int lruTail;
-    // int lruPrev[DEFBUFSIZE];
-    // int lruNext[DEFBUFSIZE];
     std::list<int> lruList; // 使用 STL 列表维护 LRU 顺序
-    std::list<int>::iterator lruIter[DEFBUFSIZE]; // 记录
+    std::list<int>::iterator lruIter[DEFBUFSIZE]; // lruIter[frame_id] 表示第 frame_id 个缓冲帧在 lruList 中的位置（迭代器）。
     void AttachPageToFrame(int page_id, int frame_id);
     BCB* FindBCBByPage(int page_id);
-    BCB* FindBCBByFrame(int frame_id);
     void InsertLRU(int frame_id);
     void RemoveLRU(int frame_id);
 };

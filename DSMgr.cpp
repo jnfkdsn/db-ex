@@ -8,23 +8,11 @@ DSMgr::DSMgr() : currFile(nullptr), numPages(0), ioCount(0), numReads(0), numWri
 }
 
 int DSMgr::OpenFile(string filename) {
-    // if (currFile) {
-    //     fclose(currFile);
-    //     currFile = nullptr;
-    // }
-    // currFile = fopen(filename.c_str(), "r+b");
-    // if (currFile) {
-    //     // 计算文件大小并更新 numPages
-    //     fseek(currFile, 0, SEEK_END);
-    //     long fileSize = ftell(currFile);
-    //     numPages = fileSize / FRAMESIZE;
-    //     fseek(currFile, 0, SEEK_SET); // 回到开头
-    // }
-    // if (!currFile) {
-    //     currFile = fopen(filename.c_str(), "w+b");
-    //     if (!currFile) return -1;
-    // }
-    currFile = fopen(filename.c_str(), "w+b");
+    currFile = fopen(filename.c_str(), "r+b");
+    if (!currFile) {
+        currFile = fopen(filename.c_str(), "w+b");
+        if (!currFile) return -1;
+    }
     return 0;
 }
 

@@ -3,11 +3,17 @@
 bFrame buf[DEFBUFSIZE];
 
 // BCB 构造函数实现
-BCB::BCB() : page_id(-1), frame_id(-1), latch(0), count(0), dirty(0), next(nullptr) {}
+BCB::BCB() : page_id(-1), frame_id(-1), latch(0), count(0), dirty(0), next(nullptr), ref_bit(0) {}
+
+//SelectVictim
+// 实现 CLOCK 置换逻辑：用 clockHand 循环查找 ref_bit==0 且可替换的帧。
+
+// AttachPageToFrame
+// 新页插入时，需将对应帧的 ref_bit 设为 1。
 
 
-// ========== BMgr类接口函数初步实现 ==========
-BMgr::BMgr(DSMgr* dsmgr) : dsMgr(dsmgr), totalRequests(0), hitCount(0) {
+BMgr::BMgr(DSMgr* dsmgr, AlgorithmType algorithmType)
+     : dsMgr(dsmgr), clockHand(0), totalRequests(0), hitCount(0), algorithmType(algorithmType) {
     for (int i = 0; i < DEFBUFSIZE; ++i) {
         frame2pageTable[i] = -1;
         page2bcbTable[i] = nullptr;
@@ -37,12 +43,27 @@ BCB* BMgr::FindBCBByPage(int page_id) {
 int BMgr::FixPage(int page_id, int prot) { //把某个磁盘页固定（fixed）到缓冲区的一个帧里
 	totalRequests++;
 	BCB* cursor = FindBCBByPage(page_id); // 查找是否已在缓冲区
-	if (cursor) {
-		hitCount++;
-		cursor->count += 1;//当一个进程正在读取或修改某个页面时，它会调用 FixPage，此时 count 增加
-		InsertLRU(cursor->frame_id);
-		return cursor->frame_id;
-	}
+    switch (algorithmType) {
+        case LRU: 
+            if (cursor) {
+                hitCount++;
+                cursor->count += 1;//
+                InsertLRU(cursor->frame_id);
+                return cursor->frame_id;
+            }
+            break;
+        case CLOCK: 
+            if (cursor) {
+                hitCount++;
+                cursor->count += 1;//
+                cursor->ref_bit = 1; // 设置引用位
+                return cursor->frame_id;
+            }
+            break;
+        default:
+            break;
+    }
+
 	//todo
     int target_frame = AllocFreeFrame();
     if (target_frame == -1) {
@@ -161,12 +182,12 @@ bool BMgr::RemoveBCB(BCB* /*ptr*/, int page_id) {
 }
 
 void BMgr::SetDirty(int frame_id) {
-	BCB* target = FindBCBByFrame(frame_id);
+	BCB* target = frame2bcbTable[frame_id];
 	if (target) target->dirty = 1;
 }
 
 void BMgr::UnsetDirty(int frame_id) {
-	BCB* target = FindBCBByFrame(frame_id);
+	BCB* target = frame2bcbTable[frame_id];
 	if (target) target->dirty = 0;
 }
 
@@ -193,7 +214,6 @@ void BMgr::PrintFrame(int frame_id) {
 }
 
 void BMgr::ClearBuffer() {
-    // 1. Delete all BCBs
     for (int i = 0; i < DEFBUFSIZE; ++i) {
         BCB* curr = page2bcbTable[i];
         while (curr) {
@@ -204,15 +224,16 @@ void BMgr::ClearBuffer() {
         page2bcbTable[i] = nullptr;
     }
 
-    // 2. Reset Tables
     for (int i = 0; i < DEFBUFSIZE; ++i) {
         frame2pageTable[i] = -1;
         frame2bcbTable[i] = nullptr;
         lruIter[i] = lruList.end();
     }
 
-    // 3. Reset LRU list
     lruList.clear();
+    clockHand = 0;
+    totalRequests = 0;
+    hitCount = 0;
 }
 
 long long BMgr::GetTotalRequests() {
@@ -223,15 +244,7 @@ long long BMgr::GetHitCount() {
     return hitCount;
 }
 
-void BMgr::ResetStats() {
-    totalRequests = 0;
-    hitCount = 0;
-}
 
-BCB* BMgr::FindBCBByFrame(int frame_id) {
-	if (frame_id < 0 || frame_id >= DEFBUFSIZE) return nullptr;
-	return frame2bcbTable[frame_id];
-}
 
 void BMgr::InsertLRU(int frame_id) {
     if (frame_id < 0 || frame_id >= DEFBUFSIZE) return;

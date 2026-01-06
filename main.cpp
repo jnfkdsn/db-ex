@@ -26,7 +26,6 @@ void InitializeDataFile(const std::string& filename, int num_pages, BMgr& bMgr) 
 
 int main() {
     const std::string dbFilename = "data.dbf";
-    const int num_pages = 50000;
 
     // 1. Setup Managers
     DSMgr dsMgr;
@@ -34,15 +33,14 @@ int main() {
         std::cerr << "Error opening database file." << std::endl;
         return 1;
     }
-
-    BMgr bMgr(&dsMgr);
+    AlgorithmType algoType = LRU;
+    BMgr bMgr(&dsMgr, algoType);
 
     // 2. Initialize data file using FixNewPage
-    InitializeDataFile(dbFilename, num_pages, bMgr);
+    InitializeDataFile(dbFilename, MAXPAGES, bMgr);
     
     // 3. Reset Statistics and Buffer for the Trace Experiment
     bMgr.ClearBuffer();
-    bMgr.ResetStats();
     dsMgr.ResetIOCount();
     
     // 4. Process Trace
@@ -74,8 +72,7 @@ int main() {
         bool isHit = (bMgr.GetHitCount() > prevHitCount);
 
         if (logFile) {
-            //logFile << op << "," << page_id << "," << (isHit ? "HIT" : "MISS") << "\n";
-            logFile << frame_id  << "," << page_id << "\n";
+            logFile << op << "," << page_id << "," << (isHit ? "HIT" : "MISS") << "\n";
         }
 
         if (op == 1) { // Write
