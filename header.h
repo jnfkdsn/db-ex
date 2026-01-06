@@ -11,8 +11,10 @@ struct bFrame {
 }; // 缓冲区帧结构体
 
 extern bFrame buf[DEFBUFSIZE]; // 缓冲区帧数组
+
 enum AlgorithmType { LRU, CLOCK, LRU2, LIRS, ARC };
-// Buffer Control Block (BCB) 结构体
+
+// Buffer Control Block (BCB) 
 struct BCB {
     BCB();
     int page_id;
@@ -22,13 +24,8 @@ struct BCB {
     int dirty;
     BCB* next;
     int ref_bit;
-}; /*对每个缓冲帧维护描述信息：
-page_id（该帧当前存放的页号）、page_id 代表磁盘上的逻辑页编号：唯一标识
-frame_id、frame_id 代表缓冲区里的物理帧编号：缓冲区是内存中有限的帧数组，frame_id 表示某个帧在 buf[] 数组中的索引（0～1023）
-latch（并发控制）、
-count（被 fix 的次数）、
-dirty（是否被修改过）、
-next（用于哈希桶链表）。*/
+    long long lastAccess[2]; // lastAccess[0]: 最新访问的序号，lastAccess[1]: 上一次访问的序号
+}; 
 
 #include <cstdio>
 #include <string>
@@ -72,9 +69,12 @@ public:
     int UnfixPage(int page_id);
     int NumFreeFrames();
     // 内部函数
+    int SelectVictimLRU();
+    int SelectVictimLRU2();
+    int SelectVictimCLOCK();
     int SelectVictim();
     int Hash(int page_id);
-    bool RemoveBCB(BCB* ptr, int page_id);
+    void RemoveBCB(BCB* ptr, int page_id);
     void SetDirty(int frame_id);
     void UnsetDirty(int frame_id);
     void WriteDirtys();

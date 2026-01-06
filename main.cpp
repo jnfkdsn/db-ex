@@ -5,6 +5,7 @@
 #include <vector>
 #include <sstream>
 #include <cstring>
+#include <chrono>
 
 void InitializeDataFile(const std::string& filename, int num_pages, BMgr& bMgr) {
     std::cout << "Initializing " << num_pages << " pages using FixNewPage..." << std::endl;
@@ -33,23 +34,18 @@ int main() {
         std::cerr << "Error opening database file." << std::endl;
         return 1;
     }
-    AlgorithmType algoType = LRU;
+    AlgorithmType algoType = LRU2;
     BMgr bMgr(&dsMgr, algoType);
 
-    // 2. Initialize data file using FixNewPage
+    // 2. Initialize
     InitializeDataFile(dbFilename, MAXPAGES, bMgr);
     
-    // 3. Reset Statistics and Buffer for the Trace Experiment
+    // 3. Reset Buffer
     bMgr.ClearBuffer();
     dsMgr.ResetIOCount();
     
     // 4. Process Trace
     std::ifstream traceFile("data-5w-50w-zipf.txt");
-    if (!traceFile) {
-        std::cerr << "Error opening trace file." << std::endl;
-        return 1;
-    }
-
     std::string line;
     int op;
     int page_id;
@@ -58,19 +54,16 @@ int main() {
 
     std::cout << "Starting trace simulation..." << std::endl;
     std::ofstream logFile("hit_results.txt");
-
+    auto start_time = std::chrono::high_resolution_clock::now();
     while (std::getline(traceFile, line)) {
         if (line.empty()) continue;
         std::stringstream ss(line);
         ss >> op >> comma >> page_id;
-
-        // Convert 1-based page_id to 0-based
         int target_page = page_id - 1;
 
         long long prevHitCount = bMgr.GetHitCount();
         int frame_id = bMgr.FixPage(target_page, 0);
         bool isHit = (bMgr.GetHitCount() > prevHitCount);
-
         if (logFile) {
             logFile << op << "," << page_id << "," << (isHit ? "HIT" : "MISS") << "\n";
         }
@@ -80,22 +73,17 @@ int main() {
         }
 
         bMgr.UnfixPage(target_page);
-        
         lineCount++;
-        if (lineCount % 50000 == 0) {
-            std::cout << "Processed " << lineCount << " records..." << std::endl;
-            double currentHitRate = (double)bMgr.GetHitCount() / bMgr.GetTotalRequests() * 100.0;
-            std::cout << "Current Hit Rate: " << currentHitRate << "%" << std::endl;
-        }
     }
-
-    // Flush any remaining dirty pages
     bMgr.WriteDirtys();
+    auto end_time = std::chrono::high_resolution_clock::now();
+    std::chrono::duration<double> elapsed = end_time - start_time;
 
     std::cout << "Simulation complete." << std::endl;
     std::cout << "Total I/Os: " << dsMgr.GetIOCount() << std::endl;
     std::cout << "Total Reads: " << dsMgr.GetNumReads() << std::endl;
     std::cout << "Total Writes: " << dsMgr.GetNumWrites() << std::endl;
+    std::cout << "Elapsed Time: " << elapsed.count() << " seconds." << std::endl;
     
     if (bMgr.GetTotalRequests() > 0) {
         double hitRate = (double)bMgr.GetHitCount() / bMgr.GetTotalRequests() * 100.0;
