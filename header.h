@@ -1,5 +1,5 @@
-#ifndef BUFFER_H
-#define BUFFER_H
+#ifndef HEADER_H
+#define HEADER_H
 
 #define FRAMESIZE 4096   //帧大小4KB 帧大小=页面大小
 #define DEFBUFSIZE 1024 //缓冲区大小1024帧
@@ -105,5 +105,5 @@ private:
     void RemoveLRU(int frame_id);
 };
 
-#endif // BUFFER_H
+#endif // HEADER_H
 
