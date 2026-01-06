@@ -1,0 +1,23 @@
+# 编译生成文件
+/build/
+/bin/
+/*.exe
+/*.obj
+/*.dll
+/*.dbf
+/*.log
+/*.csv
+
+# VSCode 配置
+.vscode/
+
+# CMake 生成文件
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# 其他临时文件
+*.tmp
+*.user
+*.swp
