@@ -43,10 +43,8 @@ void InitializeDataFile(const std::string& filename, int num_pages, BMgr& bMgr) 
 
 
 int main(int argc, char* argv[]){
-    // ...初始化 BMgr、DSMgr、读取 trace 到 all_access...
     const std::string dbFilename = "data.dbf";
 
-    // 1. Setup Managers
     DSMgr dsMgr; // 主句柄用于全局元数据（页数等）
     if (dsMgr.OpenFile(dbFilename) != 0) {
         std::cerr << "Error opening database file." << std::endl;
@@ -54,7 +52,8 @@ int main(int argc, char* argv[]){
     }
 
     AlgorithmType algoType = CLOCK;
-    int num_threads = 4; // Default thread count
+    int num_threads = 4; 
+
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if ((arg == "-a" ) && i + 1 < argc) {
@@ -65,19 +64,14 @@ int main(int argc, char* argv[]){
             // ...其它算法...
         }
         else if ((arg == "-t") && i + 1 < argc) {
-            num_threads = std::max(1, std::atoi(argv[++i])); // Clamp to at least 1
+            num_threads = std::max(1, std::atoi(argv[++i])); 
         }
     }
 
     BMgr bMgr(&dsMgr, algoType);
-
-    // 2. Initialize
     InitializeDataFile(dbFilename, MAXPAGES, bMgr);
-    
-    // 3. Reset Buffer
     bMgr.ClearBuffer();
     
-    // 4. Process Trace
     std::ifstream traceFile("data-5w-50w-zipf.txt");
     std::string line;
     int op;
@@ -90,7 +84,7 @@ int main(int argc, char* argv[]){
         if (line.empty()) continue;
         std::stringstream ss(line);
         ss >> op >> comma >> page_id;
-        all_access.emplace_back(op, page_id - 1); // 存储为 0 基页号
+        all_access.emplace_back(op, page_id - 1); 
         lineCount++;
         
     }

@@ -82,20 +82,66 @@ int BMgr::FixPage(int page_id, int prot) {
         }
     }
 
-    // 非 LRU 分支保持原有行为
-    while (true) {
-        cursor = FindBCBByPage(page_id); // 查找是否已在缓冲区
-        if (!cursor) break;
-        if (try_lock(cursor->latch)) break; // 获得该帧锁
-        // 自旋等待
+    // CLOCK 并发分支
+    if (algorithmType == CLOCK) {
+        while (true) {
+            // 1. 先不加全局锁查找BCB
+            cursor = FindBCBByPage(page_id);
+            if (cursor) {
+                // 命中：只需BCB latch保护ref_bit，不碰全局结构
+                while (!try_lock(cursor->latch)) {}
+                if (cursor->page_id == page_id) {
+                    hitCount++;
+                    cursor->count += 1;
+                    cursor->ref_bit = 1; 
+                    unlock(cursor->latch);
+                    return cursor->frame_id;
+                }
+                unlock(cursor->latch);
+                continue; 
+            }
+
+            // 2. 未命中：需要加structLatch保护哈希表插入
+            while (!try_lock(structLatch)) {}
+            cursor = FindBCBByPage(page_id);
+            if (cursor) {
+                unlock(structLatch);
+                continue; 
+            }
+            int target_frame = AllocFreeFrame();
+            if (target_frame == -1) {
+                // 需要淘汰：加replaceLatch保护clockHand和淘汰流程
+                while (!try_lock(replaceLatch)) {}
+                target_frame = SelectVictim();
+                if (target_frame == -1) {
+                    unlock(replaceLatch);
+                    unlock(structLatch);
+                    printf("cannot select victim\n");
+                    return -1;
+                }
+                int evicted_page = frame2pageTable[target_frame];
+                if (evicted_page != -1) RemoveBCB(nullptr, evicted_page);
+                AttachPageToFrame(page_id, target_frame);
+                unlock(structLatch);
+                unlock(replaceLatch);
+            } else {
+                AttachPageToFrame(page_id, target_frame);
+                unlock(structLatch);
+            }
+
+            buf[target_frame] = CurrentDSMgr()->ReadPage(page_id);
+            ioCount++;
+            numReads++;
+            return target_frame;
+        }
     }
+
+    // LRU2 
+    cursor = FindBCBByPage(page_id); 
     if(cursor) {
         hitCount++;
         cursor->count += 1;
         switch (algorithmType) {
-            case CLOCK: 
-                cursor->ref_bit = 1; 
-                break;
             case LRU2:
                 if (cacheIter.count(cursor->frame_id)) {
                     // 已在活跃列表，移到头部
@@ -113,27 +159,20 @@ int BMgr::FixPage(int page_id, int prot) {
             default:
                 break;
         }
-        unlock(cursor->latch);
         return cursor->frame_id;
     }
     int target_frame = AllocFreeFrame();
     if (target_frame == -1) {
-        // 全局替换锁，避免并发淘汰同一帧
-        while (!try_lock(replaceLatch)) {}
         target_frame = SelectVictim();
         if (target_frame == -1) {
-            unlock(replaceLatch);
             printf("cannot select victim\n");
             return -1;
         }
         int evicted_page = frame2pageTable[target_frame];
         if (evicted_page != -1) RemoveBCB(nullptr, evicted_page);
-        AttachPageToFrame(page_id, target_frame);
-        unlock(replaceLatch);
-    } else {
-        AttachPageToFrame(page_id, target_frame);
     }
-
+    AttachPageToFrame(page_id, target_frame);
+    
     buf[target_frame] = CurrentDSMgr()->ReadPage(page_id);
     ioCount++;
     numReads++;
@@ -174,7 +213,7 @@ void BMgr::AttachPageToFrame(int page_id, int frame_id) {
     }
 }
 
-std::pair<int, int> BMgr::FixNewPage() { //在缓冲区中“固定”一个刚创建的磁盘页
+std::pair<int, int> BMgr::FixNewPage() { 
     int page_id = -1;
     if (dsMgr) {
         page_id = dsMgr->GetNumPages();
@@ -198,7 +237,7 @@ std::pair<int, int> BMgr::FixNewPage() { //在缓冲区中“固定”一个刚�
 int BMgr::UnfixPage(int page_id) {
     BCB* target = FindBCBByPage(page_id);
     if (!target) return -1;
-    while (!try_lock(target->latch)) {} // 自旋直到拿到该 BCB 的锁
+    while (!try_lock(target->latch)) {} 
     int frame = target->frame_id;
     if (target->count > 0) {
         target->count -= 1;
@@ -216,7 +255,6 @@ int BMgr::NumFreeFrames() {
 }
 
 int BMgr::SelectVictimLRU() {
-    // 从 LRU 尾部（最久未使用）向前找第一个 count == 0 的帧
     for (auto rit = lruList.rbegin(); rit != lruList.rend(); ++rit) {
         int fr = *rit;
         BCB* cb = frame2bcbTable[fr];
@@ -232,16 +270,21 @@ int BMgr::SelectVictimLRU() {
 }
 
 int BMgr::SelectVictimCLOCK() {
+    // 调用时已持有 replaceLatch
     int scanned = 0;
     while (scanned <= DEFBUFSIZE) {
         BCB* cb = frame2bcbTable[clockHand];
         if (cb) {
-            if (cb->ref_bit == 0 && cb->count == 0) { //&& cb->count == 0
-                int victim = clockHand;
-                clockHand = (clockHand + 1) % DEFBUFSIZE;
-                return victim;
-            } else {
-                cb->ref_bit = 0; // 清除引用位
+            if (try_lock(cb->latch)) {
+                if (cb->ref_bit == 0 && cb->count == 0) {
+                    int victim = clockHand;
+                    clockHand = (clockHand + 1) % DEFBUFSIZE;
+                    unlock(cb->latch);
+                    return victim;
+                } else {
+                    cb->ref_bit = 0; // 清除引用位
+                }
+                unlock(cb->latch);
             }
         }
         clockHand = (clockHand + 1) % DEFBUFSIZE;

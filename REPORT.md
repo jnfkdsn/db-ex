@@ -1,4 +1,4 @@
-# Buffer Manager Multithreading Notes
+# 实验报告
 
 ## 一. 设计结果
 ### 1. DSMgr（数据存储管理器）
@@ -162,8 +162,8 @@ void BMgr::RemoveLRU(int frame_id) {
 }
 ```
 
-### 3.CLOCK和LRU2算法
-#### 3.1CLOCK
+### 2.CLOCK和LRU2算法
+#### 2.1CLOCK
 在BCB结构体增加ref_bit位判断是否最近被访问
 在BMgr中增加clockHand指向当前扫描的缓冲帧索引，循环遍历所有帧。
 在fixpage时clock算法将命中的页或插入的新页的refbit设为1，
@@ -188,7 +188,7 @@ int BMgr::SelectVictimCLOCK() {
     return -1; 
 }
 ```
-#### 3.2LRU2
+#### 2.2LRU2
 在BMgr中维护historyList：记录只被访问过一次的帧，和cacheList：记录被访问过两次及以上的帧。
 fixpage：命中时如果frame在catchlist，其移到 cacheList 头部；如果frame在historyList，插入到 cacheList 头部。如果是插入新页则加入到historylist头部
 ```c++
@@ -227,8 +227,8 @@ int BMgr::SelectVictimLRU2() {
 }
 ```
 
-### 4.并发控制
-对LRU算法实现并发控制
+### 3.并发控制
+#### 3.1对LRU算法实现并发控制
 实现流程：
 - 线程本地DSMgr：每个线程分配独立的DSMgr实例，避免FILE*句柄的跨线程竞争，所有磁盘IO都通过当前线程的 DSMgr 完成。
 ```c++
@@ -250,7 +250,110 @@ void worker(BMgr* bMgr, DSMgr* ds, const std::vector<std::pair<int, int>>& acces
 - 使用 structLatch保护 page2bcbTable、frame2pageTable、frame2bcbTable 以及LRU链表的一致性。
 使用replaceLatch保证同一时刻只有一个线程进行victim选择和淘汰，避免并发驱逐同一帧。
 
+- 所有统计量（ioCount、numReads、numWrites、totalRequests、hitCount）均为 std::atomic 类型，保证多线程下数据准确。
+具体实现如下：
+- fixpage：首先加全局structLatch保护哈希表查找操作，防止并发删除/插入导致链表不一致，当缓存命中时，先获得BCB latch才能修改count和LRU，InsertLRU操作在两把锁的保护下进行。若没有命中需要淘汰，加replacelatch确保不会多个进程同时淘汰一个帧。
+```c++
+    if (algorithmType == LRU) {
+        while (true) {
+            while (!try_lock(structLatch)) {} // 保护 LRU 结构
+            cursor = FindBCBByPage(page_id);
+            if (cursor) {
+                if (!try_lock(cursor->latch)) {
+                    unlock(structLatch);
+                    continue; // 重试直到拿到该 BCB 锁
+                }
+                hitCount++;
+                cursor->count += 1;
+                InsertLRU(cursor->frame_id);
+                unlock(cursor->latch);
+                unlock(structLatch);
+                return cursor->frame_id;
+            }
+            int target_frame = AllocFreeFrame();
+            if (target_frame == -1) {
+                while (!try_lock(replaceLatch)) {} // 全局淘汰锁
+                target_frame = SelectVictim();
+                if (target_frame == -1) {
+                    unlock(replaceLatch);
+                    unlock(structLatch);
+                    printf("cannot select victim\n");
+                    return -1;
+                }
+                int evicted_page = frame2pageTable[target_frame];
+                if (evicted_page != -1) RemoveBCB(nullptr, evicted_page);
+                AttachPageToFrame(page_id, target_frame);
+                unlock(structLatch);
+                unlock(replaceLatch);
+            } else {
+                AttachPageToFrame(page_id, target_frame);
+                unlock(structLatch);
+            }
+            buf[target_frame] = CurrentDSMgr()->ReadPage(page_id);
+            ioCount++;
+            numReads++;
+            return target_frame;
+        }
+    }
+```
+
+UnfixPage、SetDirty/UnsetDirty等函数都需要BCBlatch
+
+#### 3.2CLOCK并发控制
+CLOCK相比于LRU，命中时只需BCB latch设置ref_bit，不需要全局锁，但是未命中时仍然需要structLacth保护哈希表，同时淘汰时也需要replaceLatch保护clockHand
+
 
 
 ## 三. 运行结果
+- LRU
+```
+Total I/Os: 503390
+Total Reads: 330435
+Total Writes: 172955
+Elapsed Time: 3.83995 seconds.
+Final Hit Rate: 33.913%
+```
+- CLOCK
+```
+Total I/Os: 512353
+Total Reads: 335568
+Total Writes: 176785
+Elapsed Time: 3.80174 seconds.
+Final Hit Rate: 32.8864%
+```
+- LRU2
+```
+Total I/Os: 420856
+Total Reads: 282141
+Total Writes: 138715
+Elapsed Time: 4.91889 seconds.
+Final Hit Rate: 43.5718%
+```
+对比：
+- 命中率：LRU2 > LRU > CLOCK
+LRU2通过维护历史列表和活跃列表，能精准区分真正的热点页面，过滤掉一次性访问的页面，因此命中率最高；
+LRU简单的最近最少使用策略，但对一次性大量访问的页面缺乏过滤
+CLOCK引用位+一次机会机制，部分次热点页面可能被提前置换
+- 总IO：LRU2 < LRU < CLOCK
+命中率越高IO越少
+- 执行时间：LRU ≈ CLOCK < LRU2
+LRU2算法复杂度高：需维护两个列表、双重哈希映射，每次命中都要判断所属列表并可能跨列表移动因此执行时间最长，而CLOCK和LRU的执行时间差不多
 
+- LRU thread 4
+```
+Total I/Os: 503497
+Total Reads: 330425
+Total Writes: 173072
+Elapsed Time: 3.08498 seconds.
+Final Hit Rate: 33.915%
+```
+- CLOCK thread 4
+```
+Total I/Os: 512469
+Total Reads: 335662
+Total Writes: 176807
+Elapsed Time: 2.94467 seconds.
+Final Hit Rate: 32.8676%
+```
+
+并发执行时间相对于没有并发均有一定的提升但是性能提升并不大，可能原因是虽然可以多线程并发执行，但structLatch、replaceLatch等全局锁在高并发下频繁被多个线程争用，无论是LRU还是CLOCK，基本上每个线程执行fixpage都要长期获得structLatch保护哈希表，导致程序大部分时间都在串行

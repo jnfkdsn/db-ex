@@ -18,5 +18,5 @@ g++ main.cpp DSMgr.cpp BMgr.cpp -o main
 -a clock
 分别表示LRU LRU2 CLOCK算法
 -t表示使用的线程数
-其中只对lru算法实现了多线程
-lru2和clock只能用线程数为1
+其中只对lru和clock算法实现了多线程
+lru2只能用线程数为1
