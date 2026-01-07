@@ -3,7 +3,7 @@
 
 // 数据存储管理器
 
-DSMgr::DSMgr() : currFile(nullptr), numPages(0), ioCount(0), numReads(0), numWrites(0) {
+DSMgr::DSMgr() : currFile(nullptr), numPages(0) {
     for (int i = 0; i < MAXPAGES; ++i) pages[i] = 0;
 }
 
@@ -29,8 +29,6 @@ bFrame DSMgr::ReadPage(int page_id) {  // 从磁盘读取页面内容到缓冲�
         std::memset(frame.field, 0, FRAMESIZE);
         return frame;
     }
-    ioCount++;
-    numReads++;
     long offset = static_cast<long>(page_id) * FRAMESIZE;
     if (fseek(currFile, offset, SEEK_SET) != 0) {
         std::memset(frame.field, 0, FRAMESIZE);
@@ -45,8 +43,6 @@ bFrame DSMgr::ReadPage(int page_id) {  // 从磁盘读取页面内容到缓冲�
 
 int DSMgr::WritePage(int page_id, const bFrame& frm) {
     if (!currFile || page_id < 0 || page_id >= MAXPAGES) return -1;
-    ioCount++;
-    numWrites++;
     long offset = static_cast<long>(page_id) * FRAMESIZE;
     if (fseek(currFile, offset, SEEK_SET) != 0) return -1;
     size_t written = fwrite(frm.field, 1, FRAMESIZE, currFile);
@@ -81,23 +77,6 @@ int DSMgr::GetUse(int page_id) {
     return pages[page_id];
 }
 
-long long DSMgr::GetIOCount() {
-    return ioCount;
-}
-
-long long DSMgr::GetNumReads() {
-    return numReads;
-}
-
-long long DSMgr::GetNumWrites() {
-    return numWrites;
-}
-
-void DSMgr::ResetIOCount() {
-    ioCount = 0;
-    numReads = 0;
-    numWrites = 0;
-}
 
 
 
